@@ -142,7 +142,15 @@ textarea{width:100%;min-height:90px}
   }
 
   // ---- CSVの読み取り（"で囲んだ中のカンマ・改行・""に対応） ----
-  function parseCSV(text){
+  // 区切りの文字を決める。先頭の「sep=;」のような行はExcel用の印なので、読んだ後に捨てる
+  function findSep(text){
+    const m = /^sep=(.)\r?\n/i.exec(text); if (m) return {sep: m[1], text: text.slice(m[0].length)};
+    const head = text.split(/[\r\n]+/).find(l => l.trim() !== "") || "", bare = head.replace(/"[^"]*"/g, "");
+    if (bare.includes(",")) return {sep: ",", text};
+    return {sep: bare.includes("\t") ? "\t" : bare.includes(";") ? ";" : ",", text};
+  }
+  function parseCSV(all){
+    const {sep, text} = findSep(all);
     const rows = []; let row = []; let field = ""; let q = false; let i = 0;
     const n = text.length;
     while (i < n) {
@@ -155,14 +163,16 @@ textarea{width:100%;min-height:90px}
         field += c; i++; continue;
       }
       if (c === '"' && field === "") { q = true; i++; continue; }
-      if (c === ',') { row.push(field); field = ""; i++; continue; }
+      if (c === sep) { row.push(field); field = ""; i++; continue; }
       if (c === '\r') { if (text[i+1] === '\n') { i++; continue; } row.push(field); rows.push(row); row = []; field = ""; i++; continue; }
       if (c === '\n') { row.push(field); rows.push(row); row = []; field = ""; i++; continue; }
       field += c; i++;
     }
     if (field !== "" || row.length) { row.push(field); rows.push(row); }
     // 中身が空の行（空行）は除く
-    return rows.filter(r => r.some(v => v.trim() !== ""));
+    const out = rows.filter(r => r.some(v => v.trim() !== ""));
+    out.open = q;   // 最後まで " が閉じていない
+    return out;
   }
 
   function toCSV(rows){
@@ -322,6 +332,7 @@ textarea{width:100%;min-height:90px}
     if (outs) notes.push("出金と判定した " + outs + " 行は、照合の対象から外しました。");
     if (odd) notes.push("入金か出金かを判定できなかった " + odd + " 行は、入金として照合しました。出金が含まれている可能性があるため、元の資料と照合結果を確かめてください。");
     if (all.length !== live.length) notes.push("入金の金額が空欄・0・マイナスの " + (all.length - live.length) + " 行は、照合の対象から外しました。");
+    for (const k of ["B", "Y"]) if (data[k].rows.open) notes.push("「" + data[k].name + "」に、「\"」が閉じていない所があります。行が抜けている可能性があるため、元のCSVを確かめてください。");
     const ngA = bank.concat(seikyu).filter(x => x.amt === null).length;
     notes.push("照合した入金は " + bank.length + "件・合計 " + yen(bank.reduce((s, b) => s + (b.amt || 0), 0)) + "円、請求は " + seikyu.length + "件・合計 " + yen(seikyu.reduce((s, y) => s + (y.amt || 0), 0)) + "円です。" + (ngA ? "このうち金額を読めない " + ngA + "件は、合計に入っていません。" : "") + "元の資料と合うか確かめてください。");
     const ids = seikyu.map(y => y.id).filter(Boolean), dup = Array.from(new Set(ids.filter((v, i) => ids.indexOf(v) !== i)));
