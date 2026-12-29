@@ -154,7 +154,7 @@ textarea{width:100%;min-height:90px}
         }
         field += c; i++; continue;
       }
-      if (c === '"') { q = true; i++; continue; }
+      if (c === '"' && field === "") { q = true; i++; continue; }
       if (c === ',') { row.push(field); field = ""; i++; continue; }
       if (c === '\r') { if (text[i+1] === '\n') { i++; continue; } row.push(field); rows.push(row); row = []; field = ""; i++; continue; }
       if (c === '\n') { row.push(field); rows.push(row); row = []; field = ""; i++; continue; }
