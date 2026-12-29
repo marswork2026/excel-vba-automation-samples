@@ -88,7 +88,7 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
       <li>PDFはお使いのブラウザの中だけで読み取ります。インターネット上のどこにも送信・保存しません。</li>
       <li>ページを閉じると、読み込んだ内容はすべて消えます。</li>
       <li>読み取れるのは「文字が入っているPDF」です。紙をスキャンした画像だけのPDFは読み取れません（その場合はお知らせします）。</li>
-      <li>パスワードのかかったPDFは開けません。パスワードを外してからお試しください。</li>
+      <li>パスワードや、印刷・コピーの制限がかかったPDFは読めません。発行元に、制限のないPDFをもらえるかご確認ください。</li>
     </ul>
   </section>
 
@@ -421,7 +421,7 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
           else if (!r.番号 && r.金額 === "") rec.note = "請求書番号も金額も見つかりませんでした。文字を読み取れないPDFや、見出しの書き方が異なる場合があります。元のPDFでご確認ください。";
         }
       } catch (e) {
-        rec.note = e.message === "ENCRYPTED" ? "パスワードで保護されたPDFのため開けません。"
+        rec.note = e.message === "ENCRYPTED" ? "保護（パスワード、または印刷・コピーの制限）がかかったPDFのため読めません。"
                  : e.message === "NOTPDF" ? "PDFとして読めないファイルです"
                  : e.message === "BROKEN" ? "PDFのページが見つかりませんでした（ファイルが壊れているか、対応していない形式です）"
                  : "読み取れませんでした（" + e.message + "）";
