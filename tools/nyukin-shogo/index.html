@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>入金と請求の照合チェック｜mars works</title>
+<meta name="description" content="銀行の入金CSVと請求の一覧CSVを読み込み、名義と金額が合うかを確かめる無料ツール。ファイルはブラウザの中だけで処理し、どこにも送信しません。">
+<style>
+:root{--bg:#F7F4EE;--card:#FFFFFF;--ink:#2F3A34;--sub:#6B726D;--line:#DDD6CA;--green:#1E7B4B;--green-soft:#E6F2EA;--red:#C94A43;--code:#23272E}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#1C1F1D;--card:#262A27;--ink:#E8EAE8;--sub:#A5ACA7;--line:#3A403C;--green:#5CC08B;--green-soft:#23352B;--red:#E07A73}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic UI",Meiryo,sans-serif;line-height:1.7}
+main{max-width:860px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:1.7rem;margin:.2em 0 .1em}
+.lead{color:var(--sub);margin:0 0 20px}
+.badge{display:inline-block;background:var(--green-soft);color:var(--green);font-weight:700;border-radius:999px;padding:2px 12px;font-size:.85rem;margin-right:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin:16px 0}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:28px 16px;text-align:center;cursor:pointer;transition:.15s}
+.drop.over{border-color:var(--green);background:var(--green-soft)}
+.drop strong{display:block;font-size:1.1rem}
+.btn{display:inline-block;border:0;border-radius:10px;padding:12px 20px;font-size:1rem;font-weight:700;cursor:pointer;background:var(--green);color:#fff}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn.sub{background:transparent;color:var(--ink);border:1px solid var(--line)}
+label.opt{display:flex;gap:10px;align-items:flex-start;margin:8px 0}
+label.opt input{margin-top:6px}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;white-space:nowrap}
+th{background:var(--green-soft)}
+.scroll{overflow-x:auto;max-width:100%}
+.files li{margin:2px 0}
+.muted{color:var(--sub);font-size:.9rem}
+.err{color:var(--red)}
+.cta{background:var(--green-soft);border-color:transparent}
+.cta a{color:var(--green);font-weight:700}
+footer{color:var(--sub);font-size:.85rem;text-align:center;margin-top:32px}
+footer a{color:var(--sub)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:640px){.two{grid-template-columns:1fr}}
+.two>div{min-width:0}
+select,textarea,input[type=number]{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;max-width:100%}
+textarea{width:100%;min-height:90px}
+.map{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center;margin:10px 0;font-size:.95rem}
+.map select{width:100%}
+.st{font-weight:700}.st.ok{color:var(--green)}.st.ng{color:var(--red)}
+</style>
+</head>
+<body>
+<main>
+  <p><span class="badge">無料</span><span class="badge">登録不要</span><span class="badge">送信なし</span></p>
+  <h1>入金と請求の照合チェック</h1>
+  <p class="lead">銀行の入金CSVと、請求の一覧CSVを読み込み、名義と金額が合うかを1件ずつ確かめます。読み込んだCSVの中で、合わないものと、合う入金が見つからない請求が分かります。</p>
+  <p><button id="sample" class="btn sub">架空のデータで試す</button></p>
+
+  <div class="two">
+    <section class="card" style="margin:0"><div>
+      <strong>① 銀行の入金CSV</strong>
+      <div id="dropB" class="drop" tabindex="0" role="button" aria-label="銀行の入金CSVを選ぶ" style="margin-top:8px"><strong>CSVを選ぶ</strong><span class="muted">ここにドラッグしてもかまいません</span></div>
+      <input id="fileB" type="file" accept=".csv,text/csv" hidden>
+      <div id="infoB"></div>
+    </div></section>
+    <section class="card" style="margin:0"><div>
+      <strong>② 請求の一覧CSV</strong>
+      <div id="dropY" class="drop" tabindex="0" role="button" aria-label="請求の一覧CSVを選ぶ" style="margin-top:8px"><strong>CSVを選ぶ</strong><span class="muted">ここにドラッグしてもかまいません</span></div>
+      <input id="fileY" type="file" accept=".csv,text/csv" hidden>
+      <div id="infoY"></div>
+    </div></section>
+  </div>
+
+  <section class="card">
+    <strong>③ 名義の読み替え（なくても使えます）</strong>
+    <p class="muted" style="margin:4px 0">カタカナの振込名義と漢字の取引先名は、そのままでは同じと判断できません。1行に1組ずつ「振込名義,取引先名」と入れてください。</p>
+    <textarea id="alias" placeholder="例：カ）アオバシヨウジ,青葉商事株式会社" aria-label="名義の読み替え"></textarea>
+    <div class="row" style="margin-top:12px">
+      <button id="run" class="btn" disabled>照合する</button>
+      <button id="clear" class="btn sub">やり直す</button>
+    </div>
+    <div id="runErr" role="alert"></div>
+  </section>
+
+  <section id="result" class="card" hidden>
+    <strong>結果</strong>
+    <p id="summary"></p>
+    <div id="notes"></div>
+    <div class="scroll"><table id="tbl"></table></div>
+    <div class="row" style="margin-top:12px"><button id="download" class="btn">結果をCSVでダウンロード</button></div>
+    <p class="muted">「一致」は、名義と金額が合ったことを示すだけです。入金消込の前に、元の資料で確かめてください。<br>CSVをExcelでそのまま開くと、「001」のような請求番号の先頭の0が消えることがあります。</p>
+  </section>
+
+  <section class="card">
+    <strong>判定の意味</strong>
+    <ul class="muted">
+      <li>一致：名義と金額が合う請求が1件だけありました。</li>
+      <li>差額あり：名義は合い、金額が違います。振込手数料などを確かめてください。</li>
+      <li>請求にない入金：名義の合う請求が残っていません。二重の振込や名義の違いを確かめてください。</li>
+      <li>合う入金がない請求：読み込んだCSVの中に、合う入金が見つかりませんでした。</li>
+      <li>要確認：相手を1つに決められないか、名義や金額を読めない行です。</li>
+    </ul>
+    <p class="muted">1件の入金と1件の請求を組にします。分割の入金や、複数の請求をまとめた入金は、自動では組にしません。</p>
+  </section>
+
+  <section class="card cta">
+    <strong>「毎月この照合をExcelのボタン1つにしたい」</strong>
+    <p>お使いの銀行CSVと請求の一覧に合わせて、照合用のExcelを作成します。<br>
+    <a href="https://coconala.com/services/4445778" target="_blank" rel="noopener">銀行CSVと入金の照合（ココナラ）</a>　／
+    <a href="https://coconala.com/users/6110760" target="_blank" rel="noopener">ほかのサービス・ご相談</a></p>
+  </section>
+
+  <section class="card">
+    <strong>安心して使えるように</strong>
+    <ul class="muted">
+      <li>ファイルはお使いのブラウザの中だけで処理します。インターネット上のどこにも送信・保存しません。</li>
+      <li>ページを閉じると、読み込んだ内容はすべて消えます。</li>
+    </ul>
+  </section>
+
+  <footer><p>© mars works ／ <a href="../csv-merge/">CSVまとめツール</a> ／ <a href="../macro-check/">マクロ健康診断</a> ／ <a href="../pdf-invoice/">PDF請求書の一覧化</a></p></footer>
+</main>
+
+<script>
+(function(){
+  "use strict";
+  const $ = id => document.getElementById(id);
+  // ---- 文字コード判定 ----
+  function decode(buf){
+    const b = new Uint8Array(buf);
+    if (b.length >= 3 && b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) {
+      return {text: new TextDecoder("utf-8").decode(b.subarray(3)), encoding: "UTF-8（BOM付き）"};
+    }
+    if (b.length >= 2 && ((b[0] === 0xFF && b[1] === 0xFE) || (b[0] === 0xFE && b[1] === 0xFF))) {
+      const le = b[0] === 0xFF;
+      return {text: new TextDecoder(le ? "utf-16le" : "utf-16be").decode(b.subarray(2)), encoding: "UTF-16"};
+    }
+    try {
+      return {text: new TextDecoder("utf-8", {fatal: true}).decode(b), encoding: "UTF-8"};
+    } catch (e) {
+      return {text: new TextDecoder("shift_jis").decode(b), encoding: "Shift_JIS"};
+    }
+  }
+
+  // ---- CSVの読み取り（"で囲んだ中のカンマ・改行・""に対応） ----
+  function parseCSV(text){
+    const rows = []; let row = []; let field = ""; let q = false; let i = 0;
+    const n = text.length;
+    while (i < n) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') {
+          if (text[i+1] === '"') { field += '"'; i += 2; continue; }
+          q = false; i++; continue;
+        }
+        field += c; i++; continue;
+      }
+      if (c === '"') { q = true; i++; continue; }
+      if (c === ',') { row.push(field); field = ""; i++; continue; }
+      if (c === '\r') { if (text[i+1] === '\n') { i++; continue; } row.push(field); rows.push(row); row = []; field = ""; i++; continue; }
+      if (c === '\n') { row.push(field); rows.push(row); row = []; field = ""; i++; continue; }
+      field += c; i++;
+    }
+    if (field !== "" || row.length) { row.push(field); rows.push(row); }
+    // 中身が空の行（空行）は除く
+    return rows.filter(r => r.some(v => v.trim() !== ""));
+  }
+
+  function toCSV(rows){
+    return rows.map(r => r.map(v => {
+      v = v == null ? "" : String(v);
+      return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+    }).join(",")).join("\r\n") + "\r\n";
+  }
+
+  function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+
+  // ---- 名義をそろえる（空白・全角半角・小さい文字・会社の種類の違い） ----
+  const MARKS = ["株式会社","(株)","カブシキガイシヤ","カブシキガイシャ","カ)","(カ","有限会社","(有)","ユ)","(ユ","ユウゲンガイシヤ","合同会社","(同)","ド)","(ド","ゴウドウガイシヤ","フリコミ",".","・","-","ー"];
+  function norm(s){
+    let t = String(s == null ? "" : s).normalize("NFKC")
+      .replace(/[\u3041-\u3096]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60))
+      .replace(/\s/g, "").replace(/[‐‑–—―−]/g, "-");
+    if (t.startsWith("振込")) {
+      t = t.slice(2);
+      while (t.length > 1 && /[0-9*:\/]/.test(t[0])) t = t.slice(1);
+    }
+    for (const m of MARKS) t = t.split(m).join("");
+    const small = "ャュョッァィゥェォ", big = "ヤユヨツアイウエオ";
+    return t.replace(/[ャュョッァィゥェォ]/g, c => big[small.indexOf(c)]);
+  }
+
+  // ---- 金額を読む。読めないときは null ----
+  function amount(s){
+    let t = String(s == null ? "" : s).normalize("NFKC").replace(/[\s,¥\\円]/g, "").replace(/[−‐–]/g, "-");
+    let neg = false;
+    if (/^[△▲]/.test(t)) { neg = true; t = t.slice(1); }
+    if (/^\(.*\)$/.test(t)) { neg = true; t = t.slice(1, -1); }
+    if (!/^[+-]?\d+(\.\d+)?$/.test(t)) return null;
+    return neg ? -Number(t) : Number(t);
+  }
+
+  // ---- 見出しの行と列の見当をつける ----
+  const KEY = /日|金額|摘要|内容|名義|取引先|入金|出金|請求|番号|ID|期日|期限|お客様|宛名|会社/;
+  function guessHeader(rows){
+    let best = 0, bs = 0;
+    for (let i = 0; i < Math.min(rows.length, 15); i++) {
+      const s = rows[i].filter(v => v.trim() !== "" && KEY.test(v) && amount(v) === null && v.length <= 20).length;
+      if (s > bs) { bs = s; best = i; }
+    }
+    return bs >= 2 ? best : -1;   // -1＝見出しなし
+  }
+  function pick(head, list){
+    for (const re of list) { const i = head.findIndex(h => re.test(h.replace(/\s/g, ""))); if (i >= 0) return i; }
+    return -1;
+  }
+  const SIDE = {
+    B: {title: "銀行の入金CSV", f: [
+      ["date", "入金日", [/入金日/, /取引日/, /日付|年月日/, /日$/], true],
+      ["name", "振込名義", [/依頼人名|送金人名|振込人名|振込名義|名義/, /依頼人(?!番号)/, /摘要|内容/, /取引先/]],
+      ["amt", "入金の金額", [/入金(金)?額/, /お預り|預入|預り/, /^入金$/, /受入(金|額)/, /^入出金(?!区分)/, /^取引金額/, /^(取引)?金額/, /^(?!.*(出金|支払|引出|他店券)).*金額/]],
+    ["kind", "入出金の区分", [/入払区分|入出金区分|受払区分|入出区分/], true]]},
+    Y: {title: "請求の一覧CSV", f: [
+      ["id", "請求番号", [/請求(書)?(番号|No)/i, /番号|ID|No/i], true],
+      ["name", "取引先名", [/取引先名?/, /請求先|宛名|お客様|顧客|会社/, /名$|名称/]],
+      ["amt", "請求の金額", [/請求(金)?額/, /税込/, /合計/, /金額/]]]}
+  };
+  const data = {B: null, Y: null};
+  let result = null;
+
+  async function load(k, file){
+    const d = decode(await file.arrayBuffer());
+    setData(k, file.name, parseCSV(d.text), d.encoding);
+  }
+  function setData(k, name, rows, encoding){
+    $("result").hidden = true; $("runErr").innerHTML = "";
+    data[k] = {name, rows, encoding, head: guessHeader(rows), col: {}};
+    guessCols(k); render(k); ready();
+  }
+  // 見出しがないときは「1列目（最初の値）」を見出しの代わりにする
+  function headOf(d){
+    if (d.head >= 0) return d.rows[d.head];
+    const w = Math.max(...d.rows.slice(0, 50).map(r => r.length));
+    return Array.from({length: w}, (_, i) => (i + 1) + "列目（" + String(d.rows[0][i] || "空欄").slice(0, 12) + "）");
+  }
+  function guessCols(k){
+    const d = data[k], h = headOf(d).map(v => v.normalize("NFKC"));
+    for (const [key, , list] of SIDE[k].f) d.col[key] = d.head < 0 ? -1 : pick(h, list);
+  }
+  function ready(){ $("run").disabled = !(data.B && data.Y && data.B.rows.length > 1 && data.Y.rows.length > 1); }
+
+  function render(k){
+    const d = data[k], el = $("info" + k);
+    if (!d) { el.innerHTML = ""; return; }
+    if (d.rows.length < 2) { el.innerHTML = '<p class="err">「' + esc(d.name) + "」には、見出しのほかに行がありませんでした。</p>"; return; }
+    const h = headOf(d);
+    let s = '<p class="muted" style="margin:10px 0 0;overflow-wrap:anywhere">' + esc(d.name) + "（" + (d.rows.length - 1 - d.head) + "行・" + esc(d.encoding) + "）</p><div class='map'>";
+    s += '<label for="h' + k + '">見出しの行</label><select id="h' + k + '"><option value="-1"' + (d.head < 0 ? " selected" : "") + '>見出しなし（1行目からデータ）</option>' + d.rows.slice(0, 15).map((r, i) => "<option value=" + i + (i === d.head ? " selected" : "") + ">" + (i + 1) + "行目：" + esc(r.join("／").slice(0, 24)) + "</option>").join("") + "</select>";
+    for (const [key, label, , opt] of SIDE[k].f) {
+      s += '<label for="c' + k + key + '">' + label + '</label><select id="c' + k + key + '" data-key="' + key + '"><option value="-1">' + (opt ? "使わない" : "選んでください") + "</option>" +
+        h.map((v, i) => "<option value=" + i + (i === d.col[key] ? " selected" : "") + ">" + esc(v.trim() || (i + 1) + "列目") + "</option>").join("") + "</select>";
+    }
+    el.innerHTML = s + "</div>";
+    $("h" + k).onchange = e => { d.head = +e.target.value; guessCols(k); render(k); $("result").hidden = true; };
+    el.querySelectorAll("select[data-key]").forEach(x => x.onchange = () => { d.col[x.dataset.key] = +x.value; $("result").hidden = true; });
+  }
+
+  // ---- 照合 ----
+  function shogo(bank, seikyu, alias){
+    const B = bank.map(b => {
+      const n = norm(b.name); const to = new Set(alias.filter(a => a[0] && a[1] && a[0] === n).map(a => a[1]));
+      const nn = to.size ? Array.from(to).pop() : n;
+      return {...b, raw: n, n: nn, to, amb: to.size > 1, ok: nn !== "" && b.amt !== null && to.size < 2, st: ""};
+    });
+    const Y = seikyu.map(y => { const n = norm(y.name); return {...y, n, ok: n !== "" && y.amt !== null, used: false, flag: false}; });
+    const hit = (b, y, st) => { y.used = true; b.y = y; b.st = st; };
+    for (const b of B) if (!b.ok) b.st = "要確認";
+    // 1回目：名義と金額が合う請求が1件だけ
+    for (const b of B) if (!b.st) { const c = Y.filter(y => y.ok && !y.used && y.n === b.n && y.amt === b.amt); if (c.length === 1) hit(b, c[0], "一致"); }
+    // 2回目：残りどうし
+    for (const b of B) if (!b.st) {
+      const c = Y.filter(y => y.ok && !y.used && y.n === b.n);
+      const same = B.filter(x => x.ok && x.n === b.n && x.st !== "一致").length;
+      if (!c.length) b.st = "請求にない入金";
+      else if (c.length === 1 && same === 1) hit(b, c[0], "差額あり");
+      else { b.st = "要確認"; c.forEach(y => y.flag = true); }
+    }
+    for (const b of B) if (!b.ok) for (const y of Y) if (y.ok && !y.used && (y.n === b.n && b.n !== "" || b.amb && b.to.has(y.n))) y.flag = true;
+    const rest = Y.filter(y => !y.used).map(y => ({y, st: !y.ok || y.flag ? "要確認" : "合う入金がない請求", why: !y.ok ? "取引先名か金額を読めません" : y.flag ? "入金の候補があります" : ""}));
+    return {B, rest};
+  }
+
+  function run(){
+    const need = [];
+    for (const k of ["B", "Y"]) for (const [key, label, , opt] of SIDE[k].f) if (!opt && data[k].col[key] < 0) need.push(SIDE[k].title + "の「" + label + "」の列");
+    if (need.length) { $("result").hidden = true; $("runErr").innerHTML = '<p class="err">次の列を選んでください：' + need.map(esc).join("、") + "</p>"; return; }
+    const alias = [], bad = [];
+    $("alias").value.split(/\r?\n/).forEach((l, i) => {
+      if (!l.trim()) return;
+      const p = l.split(/[,，、\t]/); if (p.length !== 2 || !norm(p[0]) || !norm(p[1])) bad.push(i + 1); else alias.push([norm(p[0]), norm(p[1])]);
+    });
+    $("runErr").innerHTML = bad.length ? '<p class="err">名義の読み替えの ' + bad.join("・") + " 行目は「振込名義,取引先名」の形で読めないため、使っていません。</p>" : "";
+    const get = k => { const d = data[k]; return d.rows.slice(d.head + 1).map(r => { const o = {}; for (const [key] of SIDE[k].f) o[key] = d.col[key] < 0 ? "" : (r[d.col[key]] || "").trim(); o.amtText = o.amt; o.amt = amount(o.amt); return o; }); };
+    const all = get("B");
+    // 入金の金額が空欄・0・マイナスの行は、対象から外し、件数を知らせる
+    const OUT = /^(2|02|出|払|支払|お支払|引|お引)/, IN = /^(1|01|入|受|預|お預)/;
+    const kd = b => b.kind.normalize("NFKC").trim();
+    const live = all.filter(b => !(b.amtText === "" || b.amt !== null && b.amt <= 0));
+    const bank = live.filter(b => !OUT.test(kd(b)));
+    const outs = live.length - bank.length, odd = data.B.col.kind < 0 ? 0 : bank.filter(b => !IN.test(kd(b))).length;
+    const seikyu = get("Y");
+    const r = shogo(bank, seikyu, alias);
+    const yen = n => n === null || n === undefined ? "" : n.toLocaleString("ja-JP");
+    const rows = [["判定", "入金日", "振込名義", "入金の金額", "取引先名", "請求番号", "請求の金額", "差額", "確かめること"]];
+    const why = b => b.st !== "要確認" ? "" : b.amt === null ? "入金の金額を読めません" : b.n === "" ? "振込名義がありません" : b.amb ? "同じ名義に、違う取引先の読み替えが2つ以上あります" : "同じ名義の候補が複数あります";
+    for (const b of r.B) rows.push([b.st, b.date, b.name, b.amt === null ? b.amtText : b.amt, b.y ? b.y.name : "", b.y ? b.y.id : "", b.y ? b.y.amt : "", b.y ? b.amt - b.y.amt : "", why(b)]);
+    for (const x of r.rest) rows.push([x.st, "", "", "", x.y.name, x.y.id, x.y.amt === null ? x.y.amtText : x.y.amt, "", x.why]);
+    result = rows;
+    const cnt = {}; rows.slice(1).forEach(x => cnt[x[0]] = (cnt[x[0]] || 0) + 1);
+    $("summary").innerHTML = ["一致", "差額あり", "請求にない入金", "合う入金がない請求", "要確認"].map(k => esc(k) + " <strong>" + (cnt[k] || 0) + "件</strong>").join("　");
+    const notes = [];
+    if (outs) notes.push("出金と判定した " + outs + " 行は、照合の対象から外しました。");
+    if (odd) notes.push("入金か出金かを判定できなかった " + odd + " 行は、入金として照合しました。出金が含まれている可能性があるため、元の資料と照合結果を確かめてください。");
+    if (all.length !== live.length) notes.push("入金の金額が空欄・0・マイナスの " + (all.length - live.length) + " 行は、照合の対象から外しました。");
+    const ngA = bank.concat(seikyu).filter(x => x.amt === null).length;
+    notes.push("照合した入金は " + bank.length + "件・合計 " + yen(bank.reduce((s, b) => s + (b.amt || 0), 0)) + "円、請求は " + seikyu.length + "件・合計 " + yen(seikyu.reduce((s, y) => s + (y.amt || 0), 0)) + "円です。" + (ngA ? "このうち金額を読めない " + ngA + "件は、合計に入っていません。" : "") + "元の資料と合うか確かめてください。");
+    const ids = seikyu.map(y => y.id).filter(Boolean), dup = Array.from(new Set(ids.filter((v, i) => ids.indexOf(v) !== i)));
+    if (dup.length) notes.push("同じ請求番号の行があります：" + dup.slice(0, 5).join("、") + (dup.length > 5 ? " ほか" : "") + "。");
+    if (r.B.some(b => b.st === "請求にない入金") && r.rest.some(x => x.st === "合う入金がない請求")) notes.push("名義の書き方が違うだけのことがあります。同じ相手なら、③に組を足してもう一度照合してください。");
+    $("notes").innerHTML = notes.map(n => '<p class="muted" style="margin:4px 0">' + esc(n) + "</p>").join("");
+    const show = rows.slice(0, 301);
+    $("tbl").innerHTML = show.map((x, i) => "<tr>" + x.map((v, j) => i === 0 ? "<th>" + esc(v) + "</th>" :
+      j === 0 ? '<td class="st ' + (v === "一致" ? "ok" : "ng") + '">' + esc(v) + "</td>" :
+      typeof v === "number" ? '<td style="text-align:right">' + yen(v) + "</td>" : "<td>" + esc(v) + "</td>").join("") + "</tr>").join("");
+    if (rows.length > 301) $("notes").innerHTML += '<p class="muted">画面には先頭の300行だけを出しています。CSVには全部入ります。</p>';
+    $("result").hidden = false;
+    $("result").scrollIntoView({behavior: "smooth", block: "start"});
+  }
+
+  function download(){
+    const url = URL.createObjectURL(new Blob(["\uFEFF" + toCSV(result)], {type: "text/csv;charset=utf-8"}));
+    const a = document.createElement("a"); a.href = url; a.download = "入金照合の結果.csv"; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // ---- 画面の動き ----
+  for (const k of ["B", "Y"]) {
+    const dr = $("drop" + k), fi = $("file" + k);
+    dr.onclick = () => fi.click();
+    dr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fi.click(); } };
+    dr.ondragover = e => { e.preventDefault(); dr.classList.add("over"); };
+    dr.ondragleave = () => dr.classList.remove("over");
+    const take = async list => {
+      const f = list[0]; if (!f) return;
+      if (!/\.csv$/i.test(f.name)) { $("info" + k).innerHTML = '<p class="err">CSVのファイルを選んでください。Excelのファイルは「名前を付けて保存」でCSVにしてから選びます。</p>'; data[k] = null; ready(); $("result").hidden = true; return; }
+      await load(k, f);
+    };
+    dr.ondrop = e => { e.preventDefault(); dr.classList.remove("over"); take(e.dataTransfer.files); };
+    fi.onchange = async () => { await take(fi.files); fi.value = ""; };
+  }
+  $("run").onclick = run;
+  $("download").onclick = download;
+  $("clear").onclick = () => { data.B = data.Y = result = null; $("alias").value = ""; $("runErr").innerHTML = ""; $("result").hidden = true; render("B"); render("Y"); ready(); };
+  $("sample").onclick = () => {
+    setData("B", "銀行の入金（架空）.csv", parseCSV("取引日,お取引内容,出金額,入金額\n2027/1/25,カ）ミホンシヨウジ,,110000\n2027/1/25,ﾌﾘｺﾐﾃｽｳﾘﾖｳ,330,\n2027/1/29,カ）サンプルケンセツ,,54670\n2027/1/29,ダミーデザイン,,33000\n2027/1/31,レイダイ　タロウ,,8800\n"), "架空のデータ");
+    setData("Y", "請求の一覧（架空）.csv", parseCSV("請求番号,取引先名,請求金額,支払期限\nR-001,株式会社見本商事,110000,2027/1/31\nR-002,株式会社サンプル建設,55000,2027/1/31\nR-003,ダミーデザイン,33000,2027/1/31\nR-004,架空印刷株式会社,22000,2027/1/31\n"), "架空のデータ");
+    $("alias").value = "カ）ミホンシヨウジ,株式会社見本商事\nカ）サンプルケンセツ,株式会社サンプル建設";
+    run();
+  };
+  window.__shogo = {shogo, norm, amount};
+})();
+</script>
+</body>
+</html>
