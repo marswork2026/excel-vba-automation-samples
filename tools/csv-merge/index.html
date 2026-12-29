@@ -148,7 +148,9 @@ footer a{color:var(--sub)}
     }
     if (field !== "" || row.length) { row.push(field); rows.push(row); }
     // 中身が空の行（空行）は除く
-    return rows.filter(r => r.some(v => v.trim() !== ""));
+    const out = rows.filter(r => r.some(v => v.trim() !== ""));
+    out.open = q;   // 最後まで " が閉じていない
+    return out;
   }
 
   function toCSV(rows){
@@ -217,6 +219,7 @@ footer a{color:var(--sub)}
     if (sort) list.sort((a,b) => a.name.localeCompare(b.name, "ja", {numeric: true}));
     let out = [];
     const notes = [];
+    for (const f of list) if (f.rows.open) notes.push(f.name + "：「\"」が閉じていない所があり、いくつかの行が1つにつながっている可能性があります。元のCSVを確かめてください。");
     if (useHeader) {
       const cols = [], seen = new Set(), heads = list.map(f => headerOf(f.rows));
       heads.forEach((h, i) => {
