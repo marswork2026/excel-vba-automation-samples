@@ -119,7 +119,15 @@ footer a{color:var(--sub)}
   }
 
   // ---- CSVの読み取り（"で囲んだ中のカンマ・改行・""に対応） ----
-  function parseCSV(text){
+  // 区切りの文字を決める。先頭の「sep=;」のような行はExcel用の印なので、読んだ後に捨てる
+  function findSep(text){
+    const m = /^sep=(.)\r?\n/i.exec(text); if (m) return {sep: m[1], text: text.slice(m[0].length)};
+    const head = text.split(/[\r\n]+/).find(l => l.trim() !== "") || "", bare = head.replace(/"[^"]*"/g, "");
+    if (bare.includes(",")) return {sep: ",", text};
+    return {sep: bare.includes("\t") ? "\t" : bare.includes(";") ? ";" : ",", text};
+  }
+  function parseCSV(all){
+    const {sep, text} = findSep(all);
     const rows = []; let row = []; let field = ""; let q = false; let i = 0;
     const n = text.length;
     while (i < n) {
@@ -131,8 +139,9 @@ footer a{color:var(--sub)}
         }
         field += c; i++; continue;
       }
-      if (c === '"') { q = true; i++; continue; }
-      if (c === ',') { row.push(field); field = ""; i++; continue; }
+      // 値の途中の " （24"モニター など）は、囲みの始まりではなく文字として残す
+      if (c === '"' && field === "") { q = true; i++; continue; }
+      if (c === sep) { row.push(field); field = ""; i++; continue; }
       if (c === '\r') { if (text[i+1] === '\n') { i++; continue; } row.push(field); rows.push(row); row = []; field = ""; i++; continue; }
       if (c === '\n') { row.push(field); rows.push(row); row = []; field = ""; i++; continue; }
       field += c; i++;
