@@ -131,10 +131,11 @@ textarea{width:100%;min-height:260px;border:1px solid var(--line);border-radius:
       }
       if (c === '"') { inStr = true; continue; }
       if (c === "'") { comment = s.slice(i); break; }
+      // 行の先頭か「:」の直後の Rem は、そこから後ろがコメント
+      if ((c === "R" || c === "r") && /(^|:)\s*$/.test(bare) && /^Rem(\s|$)/i.test(s.slice(i, i + 4))) { comment = s.slice(i); break; }
       bare += c;
     }
     if (inStr) { strs.push(cur); bare += '""'; }
-    if (/^\s*Rem(\s|$)/i.test(bare)) { comment = s; bare = ""; strs = []; }
     return {bare, strs, comment};
   }
 
@@ -150,8 +151,11 @@ textarea{width:100%;min-height:260px;border:1px solid var(--line);border-radius:
       if (/^Attribute\s+VB_/i.test(t)) continue;
       let p = splitLine(t);
       let text2 = t;
-      while (/(^|\s)_\s*$/.test(p.bare) && i + 1 < raw.length) {
-        i++; const q = splitLine(raw[i]);
+      // コメントの行末の「 _」は、次の行までコメントが続く
+      while ((p.comment ? /\s_\s*$/.test(raw[i]) : /(^|\s)_\s*$/.test(p.bare)) && i + 1 < raw.length) {
+        i++;
+        if (p.comment) { text2 += "\n" + raw[i]; continue; }
+        const q = splitLine(raw[i]);
         p = {bare: p.bare.replace(/_\s*$/, " ") + q.bare, strs: p.strs.concat(q.strs), comment: p.comment || q.comment};
         text2 += "\n" + raw[i];
       }
