@@ -101,6 +101,9 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
   "use strict";
   const $ = id => document.getElementById(id);
   const L1 = new TextDecoder("latin1");
+  // ブラウザの latin1 は 0x80〜0x9F を別の文字に変えるため、文字から元の値に戻す表を作る
+  const BACK = new Map(); for (let i = 128; i < 160; i++) BACK.set(L1.decode(new Uint8Array([i])).charCodeAt(0), i);
+  const byteOf = c => { const n = c.charCodeAt(0); return n > 255 ? (BACK.get(n) || 63) : n; };
   let files = [];   // {name, size, buf}
   let rows = null;  // 読み取り結果
 
@@ -207,6 +210,7 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
       else { line = {y: ty, parts: [{x: tx, t, size: size * scale}]}; out.push(line); } };
     const decode = bytes => {
       const f = font;
+      if (f && f.enc) return new TextDecoder(f.enc).decode(new Uint8Array(bytes));
       if (!f || !f.map || !f.map.size) return bytes.map(b => String.fromCharCode(b)).join("");
       const n = f.codeLen; let s = "";
       for (let i = 0; i < bytes.length; i += n) {
@@ -218,14 +222,15 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
     const lit = raw => { const b = [];
       for (let i = 0; i < raw.length; i++) { const c = raw[i];
         if (c === "\\") { const n = raw[++i];
-          if (n === "n") b.push(10); else if (n === "r") b.push(13); else if (n === "t") b.push(9);
+          if (n === "n") b.push(10); else if (n === "r") b.push(13); else if (n === "t") b.push(9); else if (n === "b") b.push(8); else if (n === "f") b.push(12);
+          else if (n === "\n") continue; else if (n === "\r") { if (raw[i+1] === "\n") i++; }
           else if (n >= "0" && n <= "7") { let o = n; while (raw[i+1] >= "0" && raw[i+1] <= "7" && o.length < 3) o += raw[++i]; b.push(parseInt(o,8)); }
-          else if (n !== undefined) b.push(n.charCodeAt(0));
-        } else b.push(c.charCodeAt(0)); }
+          else if (n !== undefined) b.push(byteOf(n));
+        } else b.push(byteOf(c)); }
       return b; };
     const hex = h => { h = h.replace(/\s/g,""); if (h.length % 2) h += "0";
       const b = []; for (let i = 0; i < h.length; i += 2) b.push(parseInt(h.substr(i,2),16)); return b; };
-    const re = /\/([A-Za-z0-9#+\-.]+)\s+(?:[\d.]+)\s+Tf|(-?[\d.]+)\s+(-?[\d.]+)\s+(Td|TD)|(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+Tm|\((?:\\[\s\S]|[^\\()])*\)\s*(?:Tj|'|")|<[0-9A-Fa-f\s]*>\s*Tj|\[(?:[^\[\]\\]|\\[\s\S])*\]\s*TJ|BT|ET|T\*/g;
+    const re = /\/([A-Za-z0-9#+\-.]+)\s+(?:[\d.]+)\s+Tf|(-?[\d.]+)\s+(-?[\d.]+)\s+(Td|TD)|(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+Tm|\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\)\s*(?:Tj|'|")|<[0-9A-Fa-f\s]*>\s*Tj|\[(?:\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\)|[^\[\]\\()])*\]\s*TJ|BT|ET|T\*/g;
     let m;
     while ((m = re.exec(str))) {
       const tok = m[0];
@@ -238,7 +243,7 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
       if (tok[0] === "(") { push(decode(lit(tok.slice(1, tok.lastIndexOf(")"))))); continue; }
       if (tok[0] === "<") { push(decode(hex(tok.slice(1, tok.indexOf(">"))))); continue; }
       if (tok[0] === "[") { let s = "";
-        for (const p of tok.matchAll(/\((?:\\[\s\S]|[^\\()])*\)|<[0-9A-Fa-f\s]*>|(-?[\d.]+)/g)) {
+        for (const p of tok.matchAll(/\((?:\\[\s\S]|[^\\()]|\((?:\\[\s\S]|[^\\()])*\))*\)|<[0-9A-Fa-f\s]*>|(-?[\d.]+)/g)) {
           if (p[0][0] === "(") s += decode(lit(p[0].slice(1,-1)));
           else if (p[0][0] === "<") s += decode(hex(p[0].slice(1,-1)));
           else if (+p[0] < -120) s += " ";
@@ -288,7 +293,11 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
           const data = to.stream ? await decodeStream(to.dict, to.stream) : null;
           if (data) { const p = parseCMap(L1.decode(data)); map = p.map; codeLen = p.codeLen; }
         }
-        fonts[f[1]] = {map, codeLen};
+        // 対応表がなくても、文字の並びが決まっている形（シフトJISなど）は、その形で読む
+        let enc = "";
+        if (!map.size) { const e = /\/Encoding\s*\/([A-Za-z0-9\-]+)/.exec(fo.dict), n = e ? e[1] : "";
+          enc = /^UniJIS.*-(UCS2|UTF16)-/.test(n) ? "utf-16be" : /-RKSJ-[HV]$/.test(n) ? "shift_jis" : /^EUC-[HV]$/.test(n) ? "euc-jp" : ""; }
+        fonts[f[1]] = {map, codeLen, enc};
       }
       const cm = /\/Contents\s+(?:(\d+)\s+\d+\s+R|\[([^\]]*)\])/.exec(o.dict);
       const ids = cm ? (cm[1] ? [+cm[1]] : [...cm[2].matchAll(/(\d+)\s+\d+\s+R/g)].map(x => +x[1])) : [];
