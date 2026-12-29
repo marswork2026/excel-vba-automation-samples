@@ -152,10 +152,31 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
       if (stIdx !== -1 && (endObj === -1 || stIdx < endObj)) {
         dict = s.slice(start, stIdx);
         let p = stIdx + 6; if (s[p] === "\r") p++; if (s[p] === "\n") p++;
-        const end = s.indexOf("endstream", p);
-        stream = buf.subarray(p, end === -1 ? buf.length : end);
+        // 長さ（/Length）が分かればその長さで切り出す。分からなければ endstream の前の改行を除く
+        let end = -1; const lm = /\/Length\s+(\d+)(\s+\d+\s+R)?/.exec(dict);
+        if (lm) { let len = +lm[1];
+          if (lm[2]) { const lo = new RegExp("(?:^|[\\r\\n\\s])" + lm[1] + "\\s+\\d+\\s+obj\\s+(\\d+)\\s+endobj").exec(s); len = lo ? +lo[1] : -1; }
+          if (len >= 0 && /^\s*endstream/.test(s.substr(p + len, 20))) end = p + len; }
+        if (end === -1) { end = s.indexOf("endstream", p); if (end === -1) end = s.length;
+          if (s[end-1] === "\n") end--; if (s[end-1] === "\r") end--; }
+        stream = buf.subarray(p, end);
+        re.lastIndex = Math.max(re.lastIndex, end);
       } else dict = s.slice(start, endObj === -1 ? undefined : endObj);
       objs.set(num, {dict, stream});
+    }
+    return objs;
+  }
+  // まとめて圧縮された部品（ObjStm）を取り出す
+  async function expandObjects(objs){
+    for (const o of [...objs.values()]) {
+      if (!o.stream || !/\/Type\s*\/ObjStm\b/.test(o.dict)) continue;
+      const n = /\/N\s+(\d+)/.exec(o.dict), first = /\/First\s+(\d+)/.exec(o.dict);
+      const data = await decodeStream(o.dict, o.stream); if (!data || !n || !first) continue;
+      const t = L1.decode(data), nums = t.slice(0, +first[1]).trim().split(/\s+/).map(Number);
+      for (let i = 0; i < +n[1]; i++) {
+        const from = +first[1] + nums[i*2+1], to = i + 1 < +n[1] ? +first[1] + nums[i*2+3] : t.length;
+        if (!objs.has(nums[i*2])) objs.set(nums[i*2], {dict: t.slice(from, to), stream: null});
+      }
     }
     return objs;
   }
@@ -180,10 +201,10 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
     return {map, codeLen};
   }
   function textFromContent(str, fonts){
-    const out = []; let font = null, tx = 0, ty = 0, line = null;
+    const out = []; let font = null, size = 10, scale = 1, tx = 0, ty = 0, line = null;
     const push = t => { if (!t) return;
-      if (line && Math.abs(line.y - ty) < 2) line.parts.push({x: tx, t});
-      else { line = {y: ty, parts: [{x: tx, t}]}; out.push(line); } };
+      if (line && Math.abs(line.y - ty) < 2) line.parts.push({x: tx, t, size: size * scale});
+      else { line = {y: ty, parts: [{x: tx, t, size: size * scale}]}; out.push(line); } };
     const decode = bytes => {
       const f = font;
       if (!f || !f.map || !f.map.size) return bytes.map(b => String.fromCharCode(b)).join("");
@@ -204,14 +225,14 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
       return b; };
     const hex = h => { h = h.replace(/\s/g,""); if (h.length % 2) h += "0";
       const b = []; for (let i = 0; i < h.length; i += 2) b.push(parseInt(h.substr(i,2),16)); return b; };
-    const re = /\/([A-Za-z0-9#+\-.]+)\s+[\d.]+\s+Tf|(-?[\d.]+)\s+(-?[\d.]+)\s+(Td|TD)|(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+Tm|\((?:\\[\s\S]|[^\\()])*\)\s*(?:Tj|'|")|<[0-9A-Fa-f\s]*>\s*Tj|\[(?:[^\[\]\\]|\\[\s\S])*\]\s*TJ|BT|ET|T\*/g;
+    const re = /\/([A-Za-z0-9#+\-.]+)\s+(?:[\d.]+)\s+Tf|(-?[\d.]+)\s+(-?[\d.]+)\s+(Td|TD)|(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+Tm|\((?:\\[\s\S]|[^\\()])*\)\s*(?:Tj|'|")|<[0-9A-Fa-f\s]*>\s*Tj|\[(?:[^\[\]\\]|\\[\s\S])*\]\s*TJ|BT|ET|T\*/g;
     let m;
     while ((m = re.exec(str))) {
       const tok = m[0];
-      if (m[1] !== undefined) { font = fonts[m[1]] || null; continue; }
+      if (m[1] !== undefined) { font = fonts[m[1]] || null; const z = /([\d.]+)\s+Tf$/.exec(tok); if (z) size = +z[1] || size; continue; }
       if (m[4]) { tx += +m[2]; ty += +m[3]; line = null; continue; }
-      if (/Tm$/.test(tok)) { tx = +m[10]; ty = +m[11]; line = null; continue; }
-      if (tok === "BT") { tx = 0; ty = 0; line = null; continue; }
+      if (/Tm$/.test(tok)) { tx = +m[9]; ty = +m[10]; scale = Math.abs(+m[5]) || Math.abs(+m[6]) || 1; line = null; continue; }
+      if (tok === "BT") { tx = 0; ty = 0; scale = 1; line = null; continue; }
       if (tok === "T*") { ty -= 12; line = null; continue; }
       if (tok === "ET") { line = null; continue; }
       if (tok[0] === "(") { push(decode(lit(tok.slice(1, tok.lastIndexOf(")"))))); continue; }
@@ -226,11 +247,26 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
     }
     return out;
   }
+  // 同じ高さで続いている文字を1行にまとめる。すぐ隣ならそのままつなぎ、離れていれば空白を入れる
+  function widthOf(t, size){ let w = 0; for (const c of t) w += /[\u2E80-\uFF60]/.test(c) ? 1 : /[.,:;|!'iIl ]/.test(c) ? 0.3 : 0.58; return w * size; }
+  function joinRows(lines){
+    const out = []; let cur = null;
+    for (const l of lines) {
+      for (const p of l.parts) {
+        const near = cur && Math.abs(cur.y - l.y) < 2 && p.x >= cur.x;
+        if (near) { const gap = p.x - cur.end; cur.text += (gap > p.size * 0.6 ? " " : "") + p.t; }
+        else { if (cur) out.push(cur.text); cur = {y: l.y, text: p.t}; }
+        cur.x = p.x; cur.end = (near && p.x === cur.startX ? cur.end : p.x) + widthOf(p.t, p.size); cur.startX = p.x;
+      }
+    }
+    if (cur) out.push(cur.text);
+    return out;
+  }
   async function pdfLines(buf){
     const head = L1.decode(buf.subarray(0, 1024));
     if (!/%PDF-/.test(head)) throw new Error("NOTPDF");
     if (/\/Encrypt\b/.test(L1.decode(buf))) throw new Error("ENCRYPTED");
-    const objs = parseObjects(buf);
+    const objs = await expandObjects(parseObjects(buf));
     const pages = [...objs.values()].filter(o => /\/Type\s*\/Page\b/.test(o.dict));
     if (!pages.length) throw new Error("BROKEN");
     const out = [];
@@ -256,22 +292,24 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
       }
       const cm = /\/Contents\s+(?:(\d+)\s+\d+\s+R|\[([^\]]*)\])/.exec(o.dict);
       const ids = cm ? (cm[1] ? [+cm[1]] : [...cm[2].matchAll(/(\d+)\s+\d+\s+R/g)].map(x => +x[1])) : [];
+      const pageLines = [];
       for (const id of ids) {
         const co = objs.get(id); if (!co || !co.stream) continue;
         const data = await decodeStream(co.dict, co.stream);
         if (!data) continue;
-        out.push.apply(out, textFromContent(L1.decode(data), fonts));
+        pageLines.push.apply(pageLines, textFromContent(L1.decode(data), fonts));
       }
+      out.push.apply(out, joinRows(pageLines));
     }
-    return out.map(l => l.parts.sort((a,b) => a.x - b.x).map(p => p.t).join(" ").replace(/\s+/g," ").trim()).filter(Boolean);
+    return out.map(l => l.replace(/\s+/g," ").trim()).filter(Boolean);
   }
 
   // ===== 読み取りルール =====
   const Z2H = s => s.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, " ").replace(/[￥]/g, "¥");
-  const DATE = "[0-9]{4}\\s*[\\/年.\\-]\\s*[0-9]{1,2}\\s*[\\/月.\\-]\\s*[0-9]{1,2}\\s*日?";
+  const DATE = "(?:(?:令和|R)\\s*(?:[0-9]{1,2}|元)|[0-9]{4})\\s*[\\/年.\\-]\\s*[0-9]{1,2}\\s*[\\/月.\\-]\\s*[0-9]{1,2}\\s*日?";
   const SEP = "[\\s:：=]*";
   const RULES = {
-    番号: ["請求書番号", "請求番号", "伝票番号", "請求書No", "インボイス番号", "Invoice No", "Invoice Number", "Invoice #", "No"],
+    番号: ["請求書番号", "請求番号", "伝票番号", "請求書No.", "請求書No", "インボイス番号", "Invoice No.", "Invoice No", "Invoice Number", "Invoice #", "請求No.", "請求No", "No.", "№"],
     請求日: ["請求日", "発行日", "作成日", "日付", "Invoice Date", "Issue Date", "Date"],
     請求元: ["請求元", "発行元", "差出人", "会社名", "From", "Vendor", "Supplier"],
     支払期限: ["お支払期限", "支払期限", "支払い期限", "振込期限", "入金期限", "期限", "Due Date", "Payment Due"]
@@ -279,8 +317,11 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
   const AMOUNT = ["ご請求金額", "請求金額", "合計金額", "お支払金額", "税込合計", "総額", "合計", "Total Amount", "Grand Total", "Total", "Amount Due"];
 
   function normDate(s){
-    const m = /([0-9]{4})\s*[\/年.\-]\s*([0-9]{1,2})\s*[\/月.\-]\s*([0-9]{1,2})/.exec(s);
-    return m ? m[1] + "/" + ("0" + m[2]).slice(-2) + "/" + ("0" + m[3]).slice(-2) : "";
+    const m = /(令和|R)?\s*([0-9]{1,4}|元)\s*[\/年.\-]\s*([0-9]{1,2})\s*[\/月.\-]\s*([0-9]{1,2})/i.exec(s);
+    if (!m) return "";
+    const y = m[1] ? 2018 + (m[2] === "元" ? 1 : +m[2]) : +m[2], d = new Date(y, m[3] - 1, +m[4]);
+    if (d.getFullYear() !== y || d.getMonth() !== m[3] - 1 || d.getDate() !== +m[4]) return "";   // 2月30日など、ない日付は入れない
+    return y + "/" + ("0" + m[3]).slice(-2) + "/" + ("0" + m[4]).slice(-2);
   }
   // norm（半角にそろえた文字列）で探し、値は raw（元の文字）から同じ位置で取り出す
   // Z2H は1文字を1文字に置き換えるだけなので、位置がずれない
@@ -306,16 +347,27 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
     r.請求日 = normDate(findLabeled(one, rawOne, RULES.請求日, DATE));
     r.支払期限 = normDate(findLabeled(one, rawOne, RULES.支払期限, DATE));
     const 元 = findLabeled(text, rawText, RULES.請求元, "[^\\n]{1,40}");
-    r.請求元 = (元 || "").replace(/\s{2,}.*$/, "").trim();
-    // 金額：ラベル付きを優先し、複数あれば「合計」系の最後の値
-    let amount = "";
-    for (const lb of AMOUNT) {
-      const re = new RegExp(lb.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + SEP + "(?:¥|JPY|円)?" + SEP + "([0-9][0-9,]{2,})", "gi");
-      let m, last = "";
-      while ((m = re.exec(one))) last = m[1];
-      if (last) { amount = last; break; }
+    r.請求元 = (元 || "").replace(/\s{2,}.*$/, "").replace(/\s+(?:請求書?番号|請求日|発行日|支払|お支払|登録番号|TEL|電話|〒).*$/, "").trim();
+    // 「請求元」の見出しがないとき：会社名らしい行が1つだけなら使う（宛名・振込先は除く）
+    r.推定 = false;
+    if (!r.請求元) {
+      const KAISHA = /(?:(?:株式|有限|合同|合資|合名)会社|[(（](?:株|有|同)[)）]|㈱|㈲)/;
+      const names = new Set();
+      for (const [i, l] of lines.entries()) {
+        if (/^(?:御中|様)/.test(lines[i + 1] || "")) continue;   // 次の行に「御中」があるのは宛名
+        const t = l.replace(/^.*(?:御中|様)(?=\s|$)/, "").trim();
+        if (!KAISHA.test(t) || t.length > 40 || /御中|銀行|信用金庫|信用組合|支店|口座|振込|名義|お支払|請求|[。、]/.test(t)) continue;
+        names.add(t.replace(/\s+(?:TEL|電話|〒|登録番号|T[0-9]{13}).*$/i, "").trim());
+      }
+      if (names.size === 1) { r.請求元 = [...names][0]; r.推定 = true; }
     }
-    r.金額 = amount ? Number(amount.replace(/,/g, "")) : "";
+    // 金額：見出しの強い順に探す。前回分・税抜・小計は使わない
+    r.複数 = false; r.金額 = "";
+    for (const lb of AMOUNT) {
+      const re = new RegExp("(?<!前回の?|前月の?|先月の?|繰越|税抜き?|税別|対象|小|ページの?|頁の?)" + lb.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*(?:[(（][^)）\\n]{0,12}[)）])?" + SEP + "([\\-△▲−]?)\\s*(?:¥|JPY|円)?\\s*([\\-△▲−]?)\\s*([0-9][0-9,]*)(?![0-9,]|[ ]*[点個件枚本%％])", "gi");
+      const hit = [...text.matchAll(re)].map(m => (m[1] || m[2] ? -1 : 1) * Number(m[3].replace(/,/g, "")));
+      if (hit.length) { r.金額 = hit[hit.length - 1]; r.複数 = new Set(hit).size > 1; break; }
+    }
     return r;
   }
 
@@ -324,19 +376,21 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
   async function addFiles(list){
     const arr = Array.from(list).filter(f => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
     const skipped = Array.from(list).length - arr.length;
+    const same = [];
     for (const f of arr) {
-      if (files.some(x => x.name === f.name && x.size === f.size)) continue;
+      if (files.some(x => x.name === f.name && x.size === f.size)) { same.push(f.name); continue; }
       files.push({name: f.name, size: f.size, buf: new Uint8Array(await f.arrayBuffer())});
     }
-    renderFiles(skipped);
+    renderFiles(skipped, same);
   }
-  function renderFiles(skipped){
+  function renderFiles(skipped, same = []){
     const info = $("fileInfo");
     if (!files.length) { info.innerHTML = ""; $("run").disabled = true; $("clear").disabled = true; return; }
     let h = '<p class="muted" style="margin:12px 0 4px">読み込んだファイル（' + files.length + '件）</p><ul class="files">';
     for (const f of files) h += "<li>" + esc(f.name) + ' <span class="muted">' + Math.max(1, Math.round(f.size/1024)) + "KB</span></li>";
     h += "</ul>";
     if (skipped) h += '<p class="err">PDF以外のファイル ' + skipped + " 件は読み込みませんでした。</p>";
+    if (same.length) h += '<p class="err">名前と大きさが同じファイルがすでにあるため、読み込みませんでした：' + same.map(esc).join("、") + '。中身が違うときは、ファイル名を変えてからもう一度選んでください。</p>';
     info.innerHTML = h;
     $("run").disabled = false; $("clear").disabled = false;
   }
@@ -353,10 +407,12 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
         else {
           const r = extract(lines);
           rec.請求書番号 = r.番号; rec.請求日 = r.請求日; rec.請求元 = r.請求元; rec.金額 = r.金額; rec.支払期限 = r.支払期限;
-          if (!r.番号 && !r.金額) rec.note = "請求書番号も金額も見つかりませんでした（見出しの書き方が違う可能性があります）";
+          if (r.複数) rec.note = "金額の候補が2つ以上あります。元のPDFで確かめてください。";
+          else if (r.推定) rec.note = "「請求元」の見出しがないため、会社名らしい行から入れました。合っているか確かめてください。";
+          else if (!r.番号 && r.金額 === "") rec.note = "請求書番号も金額も見つかりませんでした。文字を読み取れないPDFや、見出しの書き方が異なる場合があります。元のPDFでご確認ください。";
         }
       } catch (e) {
-        rec.note = e.message === "ENCRYPTED" ? "パスワードで保護されたPDFのため開けません"
+        rec.note = e.message === "ENCRYPTED" ? "パスワードで保護されたPDFのため開けません。"
                  : e.message === "NOTPDF" ? "PDFとして読めないファイルです"
                  : e.message === "BROKEN" ? "PDFのページが見つかりませんでした（ファイルが壊れているか、対応していない形式です）"
                  : "読み取れませんでした（" + e.message + "）";
@@ -364,7 +420,7 @@ summary{cursor:pointer;color:var(--sub);font-size:.9rem}
       out.push(rec);
     }
     rows = out;
-    const ok = out.filter(r => r.請求書番号 || r.金額).length;
+    const ok = out.filter(r => r.請求書番号 || r.金額 !== "").length;
     $("summary").textContent = out.length + "件のPDFのうち、" + ok + "件から内容を読み取りました。" + (out.length - ok ? "残り" + (out.length - ok) + "件は確認が必要です。" : "");
     let t = "<tr>" + COLS.map(c => "<th>" + c + "</th>").join("") + "</tr>";
     for (const r of out) {

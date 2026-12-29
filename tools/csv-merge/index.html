@@ -66,6 +66,7 @@ footer a{color:var(--sub)}
   <section id="result" class="card" hidden>
     <strong>結果</strong>
     <p id="summary"></p>
+    <div id="mergeNotes"></div>
     <div class="scroll"><table id="preview"></table></div>
     <p class="muted" id="previewNote"></p>
     <div class="row"><button id="download" class="btn">まとめたCSVをダウンロード</button></div>
@@ -105,6 +106,10 @@ footer a{color:var(--sub)}
     const b = new Uint8Array(buf);
     if (b.length >= 3 && b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) {
       return {text: new TextDecoder("utf-8").decode(b.subarray(3)), encoding: "UTF-8（BOM付き）"};
+    }
+    if (b.length >= 2 && ((b[0] === 0xFF && b[1] === 0xFE) || (b[0] === 0xFE && b[1] === 0xFF))) {
+      const le = b[0] === 0xFF;
+      return {text: new TextDecoder(le ? "utf-16le" : "utf-16be").decode(b.subarray(2)), encoding: "UTF-16"};
     }
     try {
       return {text: new TextDecoder("utf-8", {fatal: true}).decode(b), encoding: "UTF-8"};
@@ -150,22 +155,24 @@ footer a{color:var(--sub)}
   async function addFiles(list){
     const arr = Array.from(list).filter(f => /\.csv$/i.test(f.name) || f.type === "text/csv");
     const skipped = Array.from(list).length - arr.length;
+    const same = [];
     for (const f of arr) {
-      if (files.some(x => x.name === f.name && x.size === f.size)) continue;
+      if (files.some(x => x.name === f.name && x.size === f.size)) { same.push(f.name); continue; }
       const buf = await f.arrayBuffer();
       const d = decode(buf);
       files.push({name: f.name, size: f.size, text: d.text, encoding: d.encoding, rows: parseCSV(d.text)});
     }
-    renderFiles(skipped);
+    renderFiles(skipped, same);
   }
 
-  function renderFiles(skipped){
+  function renderFiles(skipped, same = []){
     const info = $("fileInfo");
     if (!files.length) { info.innerHTML = ""; $("run").disabled = true; $("clear").disabled = true; return; }
     let h = '<p class="muted" style="margin:12px 0 4px">読み込んだファイル（' + files.length + '件）</p><ul class="files">';
     for (const f of files) h += "<li>" + esc(f.name) + '　<span class="muted">' + f.rows.length + "行・" + esc(f.encoding) + "</span></li>";
     h += "</ul>";
     if (skipped) h += '<p class="err">CSV以外のファイル ' + skipped + ' 件は読み込みませんでした。</p>';
+    if (same.length) h += '<p class="err">名前と大きさが同じファイルがすでにあるため、読み込みませんでした：' + same.map(esc).join("、") + '。中身が違うときは、ファイル名を変えてからもう一度選んでください。</p>';
     info.innerHTML = h;
     $("run").disabled = false; $("clear").disabled = false;
   }
@@ -173,18 +180,44 @@ footer a{color:var(--sub)}
   // 見出しが空欄の列は「列3」のように名前をつけて、データを消さない
   function colName(c, j){ const k = String(c).trim(); return k !== "" ? k : "列" + (j + 1); }
 
+  // 1つのファイルの見出しを作る。同じ見出しが2つ目以降なら「品番（2）」のように分け、
+  // 見出しより右にはみ出した値がある列にも名前をつけて、データを消さない
+  function headerOf(rows){
+    let w = 0; for (const r of rows) w = Math.max(w, r.length);
+    const first = rows[0] || [], names = [];
+    let doubled = 0, extra = 0;
+    for (let j = 0; j < w; j++) {
+      if (j >= first.length) {
+        // はみ出した部分がすべて空なら、列は足さない
+        if (!rows.some(r => j < r.length && r[j].trim() !== "")) { names.push(null); continue; }
+        extra++;
+      }
+      const base = colName(j < first.length ? first[j] : "", j);
+      let k = base, n = 2;
+      while (names.includes(k)) k = base + "（" + (n++) + "）";
+      if (k !== base) doubled++;
+      names.push(k);
+    }
+    return {names, doubled, extra};
+  }
+
   // ---- まとめる ----
   function merge(){
     const useHeader = $("optHeader").checked, addSource = $("optSource").checked, sort = $("optSort").checked;
     const list = files.slice();
     if (sort) list.sort((a,b) => a.name.localeCompare(b.name, "ja", {numeric: true}));
     let out = [];
+    const notes = [];
     if (useHeader) {
-      const cols = [];
-      for (const f of list) { const hdr = f.rows[0] || []; hdr.forEach((c, j) => { const k = colName(c, j); if (!cols.includes(k)) cols.push(k); }); }
+      const cols = [], seen = new Set(), heads = list.map(f => headerOf(f.rows));
+      heads.forEach((h, i) => {
+        for (const k of h.names) if (k !== null && !seen.has(k)) { seen.add(k); cols.push(k); }
+        if (h.doubled) notes.push(list[i].name + "：同じ見出しが2つ以上あるため、2つ目からは「（2）」のように番号をつけて分けました。");
+        if (h.extra) notes.push(list[i].name + "：見出しの数よりデータの列が多い行があるため、「列5」のような名前の列に入れました。値の中のカンマで列がずれていないか確かめてください。");
+      });
       out.push(addSource ? ["元ファイル名"].concat(cols) : cols.slice());
-      for (const f of list) {
-        const hdr = (f.rows[0] || []).map((c, j) => colName(c, j));
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i], hdr = heads[i].names;
         const idx = cols.map(c => hdr.indexOf(c));
         for (const r of f.rows.slice(1)) {
           const line = idx.map(j => j >= 0 && j < r.length ? r[j] : "");
@@ -212,6 +245,7 @@ footer a{color:var(--sub)}
     if (out.length > 1048576) note += "　※Excelで開ける行数（1,048,576行）を超えています。Excelでは途中までしか表示されません。ファイルを分けてまとめてください。";
     $("previewNote").textContent = note;
     $("previewNote").className = out.length > 1048576 ? "err" : "muted";
+    $("mergeNotes").innerHTML = notes.map(n => '<p class="err">' + esc(n) + "</p>").join("");
     $("result").hidden = false;
     $("result").scrollIntoView({behavior: "smooth", block: "start"});
   }
